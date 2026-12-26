@@ -1,0 +1,47 @@
+# The database starts by default. Start the rest when a module needs it:
+#   docker compose up -d                                    database
+#   docker compose --profile cache up -d                    + Redis (cache and queue)
+#   docker compose --profile scale up -d                    + a load balancer on port 8088
+#   docker compose --profile observe up -d                  + Grafana on port 3000
+#   APP_MEMORY=512m APP_CPUS=1 docker compose --profile box up -d     the app itself, inside limits, on port 8070
+services:
+  db:
+    image: postgres:18
+    container_name: lab-db
+    environment: { POSTGRES_USER: lab, POSTGRES_PASSWORD: lab, POSTGRES_DB: lab }
+    command: >
+      postgres -c shared_preload_libraries=pg_stat_statements
+               -c max_parallel_workers_per_gather=0 -c track_io_timing=on
+    ports: ["5433:5432"]
+    volumes: ["./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+  redis:
+    image: redis:8
+    container_name: lab-redis
+    profiles: [cache]
+    ports: ["6379:6379"]
+  balancer:
+    image: nginx:1.29
+    container_name: lab-balancer
+    profiles: [scale]
+    ports: ["8088:80"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["./tools/nginx.conf:/etc/nginx/nginx.conf:ro"]
+  observe:
+    image: grafana/otel-lgtm
+    container_name: lab-observe
+    profiles: [observe]
+    ports: ["3000:3000", "4318:4318", "9090:9090", "3200:3200"]
+  box:
+    image: eclipse-temurin:21-jre
+    container_name: lab-box
+    profiles: [box]
+    command: java -jar /app.jar
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/lab
+      LOG_REQUESTS: "false"
+      JAVA_TOOL_OPTIONS: ${BOX_JAVA_OPTS:-}
+    volumes: ["./app/target/systems-lab.jar:/app.jar:ro"]
+    ports: ["8070:8080"]
+    mem_limit: ${APP_MEMORY:-512m}
+    memswap_limit: ${APP_MEMORY:-512m}
+    cpus: ${APP_CPUS:-1}

@@ -1,0 +1,3 @@
+# page                                      queries  KB sent  KB allocated
+/api/orders/42                                    2        1            60
+/api/customers/2/orders?mode=join                 1       60           900

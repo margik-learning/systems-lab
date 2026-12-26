@@ -1,0 +1,42 @@
+# Extra machines for module 7. Use it together with the main file:
+#   alias dc7='docker compose -f docker-compose.yml -f tools/m07/compose.yml'
+#   dc7 --profile scale --profile cache --profile copies up -d copy1 copy2 copy3
+#   dc7 --profile replica up -d       dc7 --profile shards up -d
+# Each copy of the app gets half a CPU core, so that copies add capacity even on one computer.
+x-copy: &copy
+  image: eclipse-temurin:21-jre
+  profiles: [copies]
+  command: java -jar /app.jar
+  volumes: ["./app/target/systems-lab.jar:/app.jar:ro"]
+  mem_limit: 512m
+  cpus: ${COPY_CPUS:-0.5}
+  extra_hosts: ["host.docker.internal:host-gateway"]
+x-env: &env
+  DB_URL: jdbc:postgresql://db:5432/lab
+  REDIS_HOST: redis
+  SERVICES_URL: http://host.docker.internal:8090
+  LOG_REQUESTS: "false"
+  DB_POOL: ${COPY_POOL:-10}
+x-shard: &shard
+  image: postgres:18
+  profiles: [shards]
+  environment: { POSTGRES_USER: lab, POSTGRES_PASSWORD: lab, POSTGRES_DB: lab }
+  cpus: 0.5
+services:
+  copy1: { <<: *copy, container_name: lab-copy1, environment: { <<: *env, COPY: "1" }, ports: ["8081:8080"] }
+  copy2: { <<: *copy, container_name: lab-copy2, environment: { <<: *env, COPY: "2" }, ports: ["8082:8080"] }
+  copy3: { <<: *copy, container_name: lab-copy3, environment: { <<: *env, COPY: "3" }, ports: ["8083:8080"] }
+  shard0: { <<: *shard, container_name: lab-shard0, ports: ["5441:5432"] }
+  shard1: { <<: *shard, container_name: lab-shard1, ports: ["5442:5432"] }
+  shard2: { <<: *shard, container_name: lab-shard2, ports: ["5443:5432"] }
+  replica:
+    image: postgres:18
+    container_name: lab-replica
+    profiles: [replica]
+    user: postgres
+    # Copies the whole database once, then follows every change.
+    command: >
+      bash -c 'export PGPASSWORD=lab; rm -rf /tmp/copy;
+      pg_basebackup -h db -U lab -D /tmp/copy -R -X stream -c fast && chmod 700 /tmp/copy &&
+      exec postgres -D /tmp/copy -c shared_preload_libraries=pg_stat_statements -c listen_addresses=*'
+    ports: ["5434:5432"]
